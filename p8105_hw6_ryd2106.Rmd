@@ -1,0 +1,37 @@
+---
+title: "p8105_hw6_ryd2106"
+author: "Risa Dickerman"
+date: "2026-12-01"
+output: github_document
+---
+# Libraries
+
+```{r}
+#General
+library(tidyverse)
+
+#Specific Libraries
+library(p8105.datasets)
+```
+
+
+## Problem 1
+
+```{r data load in 1}
+read_csv("./files/data-homicides-master/homicide-data.csv")
+```
+
+
+## Problem 2
+
+```{r data load in 2}
+data("weather_df")
+```
+
+
+
+## Problem 3
+
+```{r data load in 3}
+read_csv("./files/birthweight.csv")
+```
