@@ -10,6 +10,8 @@ output: github_document
 #General
 library(tidyverse)
 library(purrr)
+library(modelr)
+library(mgcv)
 
 #Specific Libraries
 library(p8105.datasets)
@@ -257,6 +259,169 @@ When calculating the 95% bootstrap percentile confidence intervals, the research
 
 ## Problem 3
 
+Load and clean the data for regression analysis (i.e. use appropriate variable names, convert numeric to factor where appropriate, check for the presence of missing data, etc.).
+
+Propose a regression model for birthweight. This model may be based on a hypothesized structure for the factors that underly birthweight, on a data-driven model-building process, or a combination of the two. Describe your modeling process and show a plot of model residuals against fitted values – use add_predictions and add_residuals in making this plot.
+
+Compare your model to two others:
+
+One using length at birth and gestational age as predictors (main effects only)
+One using head circumference, length, sex, and all interactions (including the three-way interaction) between these
+Make this comparison in terms of the cross-validated prediction error; use crossv_mc and functions in purrr as appropriate.
+
+Note that although we expect your model to be reasonable, model building itself is not a main idea of the course and we don’t necessarily expect your model to be “optimal”.
+
+
 ```{r data load in 3}
-read_csv("./files/birthweight.csv")
+birth_weight = 
+  read_csv("./files/birthweight.csv") |> 
+  mutate(
+    babysex  = factor(babysex,
+                      levels = c(1,2),
+                      labels = c("Male", "Female")
+                      ),
+    frace = factor(frace,
+                   levels = c(1,2,3,4,8,9),
+                   labels = c("White", "Black", "Asian", "Puerto Rican", "Other", "Unknown")
+                   ),
+    malform = factor(malform,
+                   levels = c(0,1),
+                   labels = c("absent", "present")
+                     ),
+    mrace = factor(mrace,
+                   levels = c(1,2,3,4,8),
+                   labels = c("White", "Black", "Asian", "Puerto Rican", "Other")
+                   )
+  ) |> 
+  drop_na()
+#summary(birth_weight)  
+#birth_weight |> ggplot(aes(x = wtgain,y = bwt)) + geom_point()
 ```
+Hypothesis: It is expected that the mothers race, financial income, and number of gestational weeks will have the most significant impact on the child's birth weight.
+
+When examining ggplots of the data based on other factors present, there is difference of the birthweight when compared to the following factors: mother's race, father's race, baby's head circumference, and baby's length.
+
+Combining the hypothesis and exploratory analysis approaches, I have will create a birth weight regression model that will incorporate both examined and hypothesized values. The resultant equation is the following:
+birth weight = B_0 + B_1 * (mother's race) + B_2 * (number of gestational weeks) + B_3 * (baby's head circumference) + B_4 * (baby's length) + B_5 * (financial income of mother)
+
+```{r proposed regression model_birthweight}
+
+reg_birthweight =  lm(bwt ~ mrace + gaweeks + bhead + blength + fincome, data = birth_weight) 
+
+
+#Plot predicted and residuals
+birth_pred_res =
+  birth_weight |> 
+  add_predictions(reg_birthweight) |> 
+  add_residuals(reg_birthweight) 
+  
+birth_pred_res_p =
+  birth_pred_res |> 
+  ggplot(aes(x = pred, y = resid)) +
+  geom_point()+
+  geom_hline(yintercept = 0, color = "blue") +
+  labs(
+    title = "Residuals Against Fitted Birthweight",
+    x = "Fitted Birthweight",
+    y = "Residuals"
+  )
+birth_pred_res_p 
+
+rsq_reg_birthweight=
+  reg_birthweight|> 
+  broom::glance() 
+
+rsq_reg_birthweight|> 
+  knitr::kable(digits = 3)
+```
+
+To evaluate whether the model will perform well I plotted the residual values compared to the fitted model. From this there seems to be a very slight curvature from the left. However when removing different components this trend was present no matter how many variables were removed. This plot indicates that while there is no clear non-linearity, there is a trend in the data which makes it not fit exactly. In addition to the R_squared value of `r rsq_reg_birthweight[1]`, this is not a wonderful fit however we need to compare this to other regression plots to validate whether or not this is truly a bad model.
+
+```{r comparison model_1}
+
+gest_length_reg = lm(bwt ~ blength + gaweeks, data = birth_weight)
+
+rsq_gest_length_reg=
+  gest_length_reg|> 
+  broom::glance() 
+
+rsq_gest_length_reg |> 
+  knitr::kable(digits = 3)
+```
+
+A comparison model is fitting the birthweight to the babie's length and number of weeks gestating. From this model an R squared value of `r rsq_gest_length_reg[1]`. Compared to this my hypothesized model fits much better, Just to account for interaction however, another plot regression model will be compared.
+
+
+```{r comparison model_2}
+
+head_length_sex_reg = lm(bwt ~ bhead * blength * babysex, data = birth_weight)
+
+head_length_sex_reg |> 
+  broom::glance() |> 
+  knitr::kable(digits = 3)
+```
+
+
+```{r}
+cross_val_birth = 
+  crossv_mc(birth_weight, 100) |> 
+  mutate(reg_birthweight  = map(train, \(df)  lm(bwt ~ mrace + gaweeks + bhead + blength + fincome, data = birth_weight)),
+  gest_length_reg = map(train, \(df) lm(bwt ~ blength + gaweeks, data = birth_weight)),
+  head_length_sex_reg = map(train, \(df) lm(bwt ~ bhead * blength * babysex, data = birth_weight))
+  )
+  
+
+
+```
+
+# Predicted errors
+```{r predicted errors}
+
+cross_val_birth = 
+  cross_val_birth |> 
+  mutate(rmse_reg_birthweight = map2_dbl( reg_birthweight, test, \(mod, df) rmse(model = mod, data = df)),
+         rmse_gest_length_reg = map2_dbl( gest_length_reg, test, \(mod, df) rmse(model = mod, data = df)),
+         rmse_head_length_sex_reg = map2_dbl( head_length_sex_reg, test, \(mod, df) rmse(model = mod, data = df))
+         ) 
+
+```
+
+
+# Cross valid prediction errors plot
+```{r cross validation prediction errors plot}
+
+cv_results_sum = 
+  cross_val_birth |> 
+  select(starts_with("rmse")) |> 
+  pivot_longer(
+    everything(),
+    names_to = "model", 
+    values_to = "rmse",
+    names_prefix = "rmse_") |> 
+  mutate(model = fct_inorder(model))
+
+cv_results_sum_p =
+  cv_results_sum |> 
+  ggplot(aes(x = model, y = rmse)) + geom_violin()
+  
+cv_results_sum_p 
+```
+
+# Cross valid prediction errors summary table
+```{r summary table}
+
+cv_summary_table = 
+  cv_results_sum |> 
+  group_by(model) |> 
+  summarize(
+    mean_rmse = mean(rmse),
+    median_rmse = median(rmse),
+    sd_rmse = sd(rmse)
+  ) |> 
+  arrange(mean_rmse) 
+
+cv_summary_table|> 
+  knitr::kable()
+```
+
+
