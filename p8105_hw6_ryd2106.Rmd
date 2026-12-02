@@ -9,6 +9,7 @@ output: github_document
 ```{r}
 #General
 library(tidyverse)
+library(purrr)
 
 #Specific Libraries
 library(p8105.datasets)
@@ -18,8 +19,116 @@ library(p8105.datasets)
 ## Problem 1
 
 ```{r data load in 1}
-read_csv("./files/data-homicides-master/homicide-data.csv")
+homicide = read_csv("./files/data-homicides-master/homicide-data.csv")
 ```
+
+
+#City state variable
+```{r dataset manipulation}
+ci_st_homicide = 
+  homicide |> 
+  mutate(
+    state = case_match(state,
+               "wI" ~ "WI",
+               .default = state)) |> 
+  mutate(
+    city_state = paste(city, ",", state),
+    victim_age = as.numeric(victim_age),
+    victim_race = as.factor(victim_race),
+    victim_sex = as.factor(victim_sex)
+  ) |> 
+  drop_na(victim_age, victim_race, victim_sex) |> 
+  filter(
+    !city_state %in% c("Dallas , TX", "Phoenix , AZ", 
+                      "Kansas City , MO", "Tulsa , AL")
+  ) |> 
+  filter(victim_race %in% c("White", "Black"))
+
+```
+For the city of Baltimore, MD, use the glm function to fit a logistic regression with resolved vs unresolved as the outcome and victim age, sex and race as predictors. Save the output of glm as an R object; apply the broom::tidy to this object; and obtain the estimate and confidence interval of the adjusted odds ratio for solving homicides comparing male victims to female victims keeping all other variables fixed.
+
+# Logistic regression [Baltimore, Male]
+```{r males_baltimore_lm}
+# Baltimore respecification
+
+baltimore_homicide =
+  ci_st_homicide |> 
+  mutate(
+    resolved = case_match(
+      disposition,
+      "Closed without arrest" ~ 0,
+      "Closed by arrest" ~ 1,
+      "Open/No arrest" ~ 0), 
+    victim_race = fct_relevel(victim_race, "White")
+  )
+
+#Linear model of Baltimore
+linear_baltimore = 
+  baltimore_homicide |> 
+  glm(resolved ~ victim_age + victim_race + victim_sex, data = _, family = binomial()) 
+  
+linear_balt_output =
+  linear_baltimore |> 
+  broom::tidy(conf.int=TRUE) |> 
+  mutate(OR = exp(estimate),
+         OR_lower = exp(conf.low),
+         OR_higher = exp(conf.high)) |> 
+  select(
+    term, 
+    log_OR = estimate,
+    OR,
+    OR_lower,
+    OR_higher,
+    p.value) |> 
+  filter(term == "victim_sexMale") |> 
+  knitr::kable()
+
+linear_balt_output
+```
+Based on the findings from Baltimore, it can be deduced that when the victim is a male, the odds of the case being resolved is 39.1% compared to female victims when their age and race are held constant. With a significance level of 0.05, these results are significant since the p.value of 1.6e-06 has a lower value. The confidence interval of 	[0.2651897,	0.5723783].
+
+# Every other city
+
+```{r source_function}
+source("./source_functions/odds_glm.R")
+```
+
+```{r city homicides}
+
+cities_homicide =
+  ci_st_homicide |> 
+  distinct(city_state) |> 
+  mutate(summary = map(city_state, odds_glm))
+
+cities_homicide_un =
+  cities_homicide |> 
+  unnest(cols = c(summary))
+
+cities_fail_to_reject =
+  cities_homicide_un |> 
+  filter(p.value >=0.05)
+  
+```
+
+
+
+```{r}
+plot_odd = 
+  cities_homicide_un |> 
+  mutate(
+    city_state = fct_reorder(city_state, OR)
+  ) |> 
+  ggplot(aes(x = city_state, y = OR)) + geom_point() +
+  geom_errorbar(aes(ymin = OR_lower, ymax = OR_upper)) +
+  theme(axis.text.x = element_text(angle = 90, vjust =0.5, size = 8)) +
+  geom_hline(yintercept = 1) +
+  labs(
+    x = "City",
+    y = "Odds Ratio (Male vs Female)"
+  )
+plot_odd
+```
+From this chart it can be determined that there are `r nrow(cities_fail_to_reject)` cities who do not have a significantly different odds ratio of cases being solved based on sex. Most however have a lower odds ratio of mens cases being resolved when compared to women. Interestingly men in the following cities have a (non-significant) average OR higher than that of women: (Stockholm, CA), (Fresno, CA), and (Minneapolish, MN). Overall theere is not much variation between the cities despite a few outliers. Confidence intervals in the following cities seem to be very large, indicating that the samples were not large enough: (Stockholm, CA), (Fresno, CA), and (Minneapolish, MN). From this chart it can generally be concluded that, when controlling for age and race, men have a higher odds of having their case unresolved when compared to women.
 
 
 ## Problem 2
