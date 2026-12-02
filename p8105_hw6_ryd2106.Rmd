@@ -45,7 +45,6 @@ ci_st_homicide =
   filter(victim_race %in% c("White", "Black"))
 
 ```
-For the city of Baltimore, MD, use the glm function to fit a logistic regression with resolved vs unresolved as the outcome and victim age, sex and race as predictors. Save the output of glm as an R object; apply the broom::tidy to this object; and obtain the estimate and confidence interval of the adjusted odds ratio for solving homicides comparing male victims to female victims keeping all other variables fixed.
 
 # Logistic regression [Baltimore, Male]
 ```{r males_baltimore_lm}
@@ -112,7 +111,7 @@ cities_fail_to_reject =
 
 
 
-```{r}
+```{r odds city plot}
 plot_odd = 
   cities_homicide_un |> 
   mutate(
@@ -133,10 +132,127 @@ From this chart it can be determined that there are `r nrow(cities_fail_to_rejec
 
 ## Problem 2
 
+# Load in
 ```{r data load in 2}
-data("weather_df")
+data("weather_df") 
+set.seed(09)
+
 ```
 
+# Bootstrap
+```{r Bootstrap}
+n_samp = 5000
+
+weather_boot = 
+  weather_df |> 
+  modelr::bootstrap(n_samp) |> 
+  mutate(
+    models = map(strap, \(df) lm(tmax ~ tmin + prcp, data = df)),
+    results = map(models, broom::tidy),
+  ) |> 
+  unnest(results) |> 
+  select( -strap)
+```
+
+# B_hat Ratios
+```{r b_hat ratios}
+
+b_one = 
+  weather_boot |> 
+  filter(term == "tmin")
+
+b_two = 
+  weather_boot |> 
+  filter(term == "prcp")
+
+b_ratio = 
+  full_join(b_one, b_two, by = join_by(.id)) |> 
+  janitor::clean_names() |> 
+  mutate(
+    ratio = estimate_x / estimate_y
+  ) |> 
+  select(id, ratio)
+
+```
+
+# R^2
+```{r r squared}
+
+# R squared
+weather_boot_rsquared =
+  weather_boot |> 
+  janitor::clean_names() |> 
+  distinct(id, .keep_all = TRUE) |> 
+  mutate(
+    results = map(models, broom::glance)
+  ) |> 
+  rename(
+    statistic_ngl = statistic,
+    std_error_ngl = std_error,
+    estimate_ngl = estimate,
+    p_value_ngl = p_value
+  ) |>
+  unnest(results) |> 
+  janitor::clean_names()
+```
+
+# Distribution Plots
+```{r plots_2}
+# r_squared
+r_squared_distrib_p =
+  weather_boot_rsquared |> 
+  select(id, r_squared) |> 
+  ggplot(aes(x = r_squared)) + geom_histogram() +
+  labs(
+    title = "Bootstrap Distribution of R-squared",
+    x = "R_squared",
+    y = "Frequency"
+  )
+
+b_ratio_distrib_p =
+  b_ratio|> 
+  select(id, ratio) |> 
+  ggplot(aes(x = ratio)) + geom_histogram() +
+  labs(
+    title = "Bootstrap Distribution of B ratios",
+    x = "B_Ratio Estimate",
+    y = "Frequency"
+  )
+
+r_squared_distrib_p
+b_ratio_distrib_p
+
+```
+
+When examining the R_squared distribution, it appears to be a bell curve with a slight left skew. The mean hovers around `r mean(weather_boot_rsquared$r_squared)`, from this it can be interpreted that the majority of the variability in the maximum temperature is explained by the regression model containing minimum temperature and precipitation.
+
+When examining the B_hat ratio distribution, resembles a negatively skewed distribution. While the average lies around  `r mean(b_ratio$ratio)`, it can be seen that while the first predictive coefficient B_hat_1 (associated with the minimum temperature) is substantially larger in magnitude than the second coefficient B_hat_2 (associated with precipitation). It can also be concluded that only one of these values has a negative association with the maximum temperature. 
+
+
+# Confidence Intervals
+```{r confidence intervals}
+
+# R_squared
+
+bootstrap_ci_r_squared=
+  weather_boot_rsquared|> 
+  summarize(
+    ci_lower = quantile(r_squared, 0.025),
+    ci_upper = quantile(r_squared, 0.975)
+  ) 
+
+# B_ratio
+bootstrap_ci_b_ratio =
+  b_ratio |> 
+  summarize(
+    ci_lower = quantile(ratio, 0.025),
+    ci_upper = quantile(ratio, 0.975)
+  ) 
+
+bootstrap_ci_r_squared
+bootstrap_ci_b_ratio
+```
+When calculating the 95% bootstrap percentile confidence intervals, the researcher is 95% confident that the r^2 value lies between [`r bootstrap_ci_r_squared[1]`, `r bootstrap_ci_r_squared[2]`] while the b_ratios lies between [`r bootstrap_ci_b_ratio[1]`, `r bootstrap_ci_b_ratio[2]`]
 
 
 ## Problem 3
